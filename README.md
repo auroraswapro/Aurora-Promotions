@@ -16,6 +16,7 @@ one tap.
 | **All Tasks** | Searchable, sortable table with filters (overdue, status, priority, person, project). |
 | **Projects** | Client projects with colour, lead, dates, status and automatic progress. Each project page shows its tasks and who is contributing. |
 | **Team** | A card per member showing progress, open/overdue counts and workload (Available / Light / Balanced / Heavy). A profile page lists their current tasks and recent activity. |
+| **Price Calculator** | Open to everyone on the team. Enter net costs and get the selling price: 40% margin on unit cost and run charge (quick picks 40/35/30/25%), 20% on setup and other fixed costs, shipping at cost. Shows the price build-up and a margin comparison. Nothing is saved to the database. Math lives in `web/price-quote.js`; `npm test` checks it. |
 | **Task details** | Description, dates, estimate, priority, status, progress (slider + quick 25/50/75/100%), an optional progress note and a comment thread. |
 | **Roles** | **Admins** manage members, projects and all tasks. **Team members** update tasks assigned to them, add their own tasks and comment on any task. |
 | **Nice touches** | Light & dark mode, mobile-friendly layout, auto-refresh every 30 s, press **N** for a new task, secure logins (hashed passwords, HTTP-only cookies). |

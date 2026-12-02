@@ -50,6 +50,7 @@
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
     mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/>',
     sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',
+    calc: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h4"/>',
   };
   const icon = (name) =>
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
@@ -594,6 +595,7 @@
       projects: [id ? projectDetailView : projectsView, 'Projects', 'Client campaigns & projects'],
       team: [id ? memberDetailView : teamView, 'Team', 'Who is working on what'],
       profile: [profileView, 'My Profile', 'How you appear to the team'],
+      pricing: [pricingView, 'Price Calculator', 'Price an order from net costs'],
     };
     const [view, title, crumb] = views[page] || views.dashboard;
     const scrollY = window.scrollY;
@@ -621,6 +623,7 @@
           ${link('board', 'Task Board', 'board')}
           ${link('projects', 'Projects', 'folder')}
           ${link('team', 'Team', 'team')}
+          ${link('pricing', 'Price Calculator', 'calc')}
         </nav>
         <div class="sidebar-foot">
           ${u && !readOnly() ? `<a class="me-chip" href="#" data-go="#/profile" style="text-decoration:none">
@@ -1376,6 +1379,162 @@
   }
 
   /* =========================================================
+   * Price Calculator (open to everyone on the team; nothing is saved to the database)
+   * All math lives in price-quote.js (window.AuroraPricing.priceQuote); this only formats it.
+   * ======================================================= */
+  const CALC_FIELDS = ['qty', 'unitNet', 'runCharge', 'mUnit', 'setup', 'otherFixed', 'mFixed', 'shipping'];
+  const CALC_EXAMPLE = { qty: '100', unitNet: '2', runCharge: '0.5', mUnit: '40', setup: '50', otherFixed: '25', mFixed: '20', shipping: '40' };
+  const CALC_KEY = 'ap-price-calc-v1';
+  const calcState = (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CALC_KEY) || 'null');
+      if (saved && typeof saved === 'object') return Object.fromEntries(CALC_FIELDS.map((f) => [f, saved[f] == null ? '' : String(saved[f])]));
+    } catch (_) { /* private mode */ }
+    return { ...CALC_EXAMPLE };
+  })();
+
+  const usd = (n, max) => (isFinite(n) ? n : 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: max });
+  const usd2 = (n) => usd(n, 2);
+  const usd4 = (n) => usd(n, 4);
+  const pctTxt = (n) => (isFinite(n) ? Math.round(n * 10) / 10 : 0) + '%';
+  // a margin box holds a percent; blank means "use the default" (priceQuote applies defaults and the 95% cap)
+  const marginInput = (raw) => (String(raw).trim() === '' ? undefined : (parseFloat(raw) || 0) / 100);
+
+  function quote(unitMargin) {
+    const c = calcState;
+    return AuroraPricing.priceQuote({
+      qty: c.qty, unitNet: c.unitNet, runCharge: c.runCharge, setup: c.setup, otherFixed: c.otherFixed, shipping: c.shipping,
+      unitMargin: unitMargin === undefined ? marginInput(c.mUnit) : unitMargin,
+      fixedMargin: marginInput(c.mFixed),
+    });
+  }
+
+  function setCalc(patch, refill) {
+    Object.assign(calcState, patch);
+    try { localStorage.setItem(CALC_KEY, JSON.stringify(calcState)); } catch (_) { /* private mode */ }
+    if (refill) CALC_FIELDS.forEach((f) => { const el = $(`[data-calc="${f}"]`); if (el) el.value = calcState[f]; });
+    else if (patch.mUnit !== undefined) { const el = $('[data-calc="mUnit"]'); if (el && el.value !== calcState.mUnit) el.value = calcState.mUnit; }
+    const out = $('#pc-results');
+    if (out) out.innerHTML = pricingResults();
+    const r = quote();
+    const lu = $('#pc-lg-unit'); if (lu) lu.textContent = pctTxt(r.unitMargin * 100) + ' margin';
+    const lf = $('#pc-lg-fixed'); if (lf) lf.textContent = pctTxt(r.fixedMargin * 100) + ' margin';
+    const chips = $('#pc-chips'); if (chips) chips.innerHTML = pricingChips(r);
+    const w = $('#pc-warn'); if (w) w.hidden = !(parseFloat(calcState.mUnit) > 95 || parseFloat(calcState.mFixed) > 95);
+  }
+
+  function pricingChips(r) {
+    return AuroraPricing.MARGIN_OPTIONS.map((o) => {
+      const on = Math.abs(r.unitMargin - o) < 1e-9;
+      return `<button type="button" class="${on ? 'on' : ''}" data-action="pc-margin" data-m="${o * 100}" aria-pressed="${on}">${o * 100}%</button>`;
+    }).join('');
+  }
+
+  function pricingView() {
+    const r = quote();
+    const c = calcState;
+    const money = (f, label, hint) => `
+      <div class="pc-row"><label for="pc-${f}">${label}${hint ? `<small>${hint}</small>` : ''}</label>
+        <div class="pc-in"><span class="pre">$</span><input class="input num" id="pc-${f}" data-calc="${f}" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(c[f])}"></div></div>`;
+    const pct = (f, label, hint) => `
+      <div class="pc-row"><label for="pc-${f}">${label}<small>${hint}</small></label>
+        <div class="pc-in sm"><input class="input num pct" id="pc-${f}" data-calc="${f}" type="number" inputmode="decimal" min="0" max="95" step="1" value="${esc(c[f])}"><span class="post">%</span></div></div>`;
+    return `
+      <p class="muted" style="margin:0 0 16px;max-width:70ch">Enter net costs. Unit cost and run charges get 40% margin, setup and other fixed costs get 20%, and shipping is passed through with no margin.</p>
+      <div class="pc-grid">
+        <form class="card pc-form" id="pc-form" autocomplete="off">
+          <div class="card-head" style="padding:0"><h3>Net costs</h3></div>
+          <fieldset>
+            <legend>Quantity</legend>
+            <div class="pc-row"><label for="pc-qty">Quantity ordered</label>
+              <div class="pc-in"><input class="input num" id="pc-qty" data-calc="qty" type="number" inputmode="numeric" min="1" step="1" value="${esc(c.qty)}"></div></div>
+          </fieldset>
+          <fieldset>
+            <legend>Per-unit costs <b id="pc-lg-unit">${pctTxt(r.unitMargin * 100)} margin</b></legend>
+            ${money('unitNet', 'Net unit cost')}
+            ${money('runCharge', 'Net run charge / unit')}
+            ${pct('mUnit', 'Margin on unit &amp; run', 'Default 40% (÷ 0.6)')}
+            <div class="seg pc-chips" id="pc-chips" role="group" aria-label="Unit and run margin">${pricingChips(r)}</div>
+          </fieldset>
+          <fieldset>
+            <legend>Fixed costs, whole order <b id="pc-lg-fixed">${pctTxt(r.fixedMargin * 100)} margin</b></legend>
+            ${money('setup', 'Net setup cost')}
+            ${money('otherFixed', 'Other fixed costs', 'LTM, second setup, etc.')}
+            ${pct('mFixed', 'Margin on fixed costs', 'Default 20% (÷ 0.8)')}
+          </fieldset>
+          <fieldset>
+            <legend>Shipping, whole order <b>No margin</b></legend>
+            ${money('shipping', 'Shipping cost')}
+          </fieldset>
+          <p class="pc-warn" id="pc-warn" ${parseFloat(c.mUnit) > 95 || parseFloat(c.mFixed) > 95 ? '' : 'hidden'}>Margins are capped at 95%.</p>
+          <div class="row wrap">
+            <button class="btn sm" type="button" data-action="pc-example">Load example</button>
+            <button class="btn sm" type="button" data-action="pc-reset">Reset margins</button>
+            <button class="btn sm" type="button" data-action="pc-clear">Clear all</button>
+          </div>
+        </form>
+        <div id="pc-results" class="pc-results">${pricingResults()}</div>
+      </div>`;
+  }
+
+  function pricingResults() {
+    const r = quote();
+    const q = r.qty;
+    const tag = (m) => (m === null ? '<span class="badge">none</span>' : `<span class="badge" style="--c:var(--brand)">${pctTxt(m * 100)}</span>`);
+    const line = (label, netTxt, m, sellTxt, perUnit, total, cls) =>
+      `<tr class="${cls || ''}"><td>${label}</td><td>${netTxt}</td><td>${m === undefined ? '' : tag(m)}</td><td>${sellTxt}</td><td>${usd4(perUnit)}</td><td>${usd2(total)}</td></tr>`;
+    const cols = AuroraPricing.MARGIN_OPTIONS.map((o) => [o, quote(o)]);
+    const sel = (o) => (Math.abs(r.unitMargin - o) < 1e-9 ? ' class="sel"' : '');
+    const rows = [
+      ['Unit sell price', (x) => usd4(x.sell.unit)],
+      ['Run charge sell price', (x) => usd4(x.sell.run)],
+      ['Unit price before shipping', (x) => usd4(x.unitPriceBeforeShipping)],
+      ['Final unit price', (x) => usd4(x.finalUnitPrice), 'strong top'],
+      ['Total price', (x) => usd2(x.totalPrice), 'strong'],
+      ['Margin amount', (x) => usd2(x.marginAmount), 'top'],
+      ['Overall margin', (x) => pctTxt(x.overallMarginPct)],
+    ];
+    return `
+      <div class="kpis four pc-kpis">
+        <div class="card kpi pc-main"><div class="label">Final unit price</div><div class="value num">${usd4(r.finalUnitPrice)}</div><div class="hint">incl. setup &amp; shipping</div></div>
+        <div class="card kpi"><div class="label">Total price</div><div class="value num">${usd2(r.totalPrice)}</div><div class="hint">${q.toLocaleString('en-US')} ${q === 1 ? 'unit' : 'units'}</div></div>
+        <div class="card kpi"><div class="label">Overall margin</div><div class="value num">${pctTxt(r.overallMarginPct)}</div><div class="hint">shipping excluded</div></div>
+        <div class="card kpi"><div class="label">Margin amount</div><div class="value num" style="color:var(--good)">${usd2(r.marginAmount)}</div><div class="hint">profit on order</div></div>
+      </div>
+      <section class="card">
+        <div class="card-head"><h3>Price build-up</h3></div>
+        <div class="card-body">
+          <div class="table-wrap"><table class="data pc-table">
+            <thead><tr><th>Item</th><th>Net cost</th><th>Margin</th><th>Sell price</th><th>Sell / unit</th><th>Order total</th></tr></thead>
+            <tbody>
+              ${line('Unit cost', usd4(r.net.unit) + ' /unit', r.unitMargin, usd4(r.sell.unit) + ' /unit', r.sell.unit, r.sell.unit * q)}
+              ${line('Run charge', usd4(r.net.run) + ' /unit', r.unitMargin, usd4(r.sell.run) + ' /unit', r.sell.run, r.sell.run * q)}
+              ${line('Setup', usd2(r.net.setup), r.fixedMargin, usd2(r.sell.setup), r.sell.setup / q, r.sell.setup)}
+              ${line('Other fixed', usd2(r.net.otherFixed), r.fixedMargin, usd2(r.sell.otherFixed), r.sell.otherFixed / q, r.sell.otherFixed)}
+              ${line('Subtotal (before shipping)', usd2(r.costBeforeShipping), undefined, '', r.unitPriceBeforeShipping, r.priceBeforeShipping, 'strong top')}
+              ${line('Shipping', usd2(r.net.shipping), null, usd2(r.sell.shipping), r.shippingPerUnit, r.sell.shipping)}
+              ${line('Total', usd2(r.costBeforeShipping + r.net.shipping), undefined, '', r.finalUnitPrice, r.totalPrice, 'strong top')}
+            </tbody>
+          </table></div>
+          <ul class="pc-formula">
+            <li><code>Sell price = net cost ÷ (1 − margin)</code> 40% → ÷ 0.6, 20% → ÷ 0.8</li>
+            <li><code>Final unit price = unit sell + run sell + (setup sell + other fixed sell) ÷ qty + shipping ÷ qty</code></li>
+          </ul>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h3>Compare unit &amp; run margins</h3></div>
+        <div class="card-body">
+          <p class="muted small" style="margin:0 0 10px">Fixed costs stay at ${pctTxt(r.fixedMargin * 100)} margin in every column. Shipping has no margin.</p>
+          <div class="table-wrap"><table class="data pc-table">
+            <thead><tr><th>Unit &amp; run margin</th>${cols.map(([o]) => `<th${sel(o)}>${o * 100}%${o === AuroraPricing.DEFAULT_UNIT_MARGIN ? ' · standard' : ''}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map(([label, f, cls]) => `<tr class="${cls || ''}"><td>${label}</td>${cols.map(([o, x]) => `<td${sel(o)}>${f(x)}</td>`).join('')}</tr>`).join('')}</tbody>
+          </table></div>
+        </div>
+      </section>`;
+  }
+
+  /* =========================================================
    * Profile
    * ======================================================= */
   function profileView() {
@@ -1814,6 +1973,13 @@
       });
     }
     if (page === 'board') bindBoardDnD();
+    if (page === 'pricing') {
+      $('#pc-form').addEventListener('submit', (e) => e.preventDefault());
+      $('#pc-form').addEventListener('input', (e) => {
+        const f = e.target.dataset.calc;
+        if (f) setCalc({ [f]: e.target.value });
+      });
+    }
   }
 
   document.addEventListener('click', async (e) => {
@@ -1832,6 +1998,10 @@
         });
       }
       else if (a === 'new-project') openProjectModal();
+      else if (a === 'pc-margin') { setCalc({ mUnit: act.dataset.m }); }
+      else if (a === 'pc-example') { setCalc({ ...CALC_EXAMPLE }, true); }
+      else if (a === 'pc-reset') { setCalc({ mUnit: '40', mFixed: '20' }, true); }
+      else if (a === 'pc-clear') { setCalc({ ...Object.fromEntries(CALC_FIELDS.map((f) => [f, ''])), mUnit: '40', mFixed: '20' }, true); const q = $('#pc-qty'); if (q) q.focus(); }
       else if (a === 'mark-done') { act.disabled = true; await save(() => saveTask(act.dataset.id, { status: 'done' }), 'Nice work! Task marked as done 🎉'); }
       else if (a === 'edit-project') openProjectModal(act.dataset.id);
       else if (a === 'edit-member') openMemberModal(act.dataset.id);
@@ -2002,7 +2172,7 @@
 
   async function boot() {
     const initial = (location.hash || '').replace(/^#\/?/, '');
-    if (/^(dashboard|my|board|tasks|projects|team|profile)$/.test(initial)) state.route = initial;
+    if (/^(dashboard|my|board|tasks|projects|team|profile|pricing)$/.test(initial)) state.route = initial;
     render();
     let sess = null;
     try { sess = await api.getSession(); } catch (_) { /* treat as signed out */ }
