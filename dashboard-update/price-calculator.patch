@@ -1,0 +1,394 @@
+From e9ec7b067a2308f521adef8ec6079fa0ee73dd47 Mon Sep 17 00:00:00 2001
+From: auroraswapro <auroraswapro@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 20:43:17 +0000
+Subject: [PATCH] Add Price Calculator for every team member
+
+New tool at price-calculator/ (tool key "pricing", everyone:true): every
+active member can use it, and it has no access setting on Team & Access.
+Net costs in, selling price out: 40% margin on unit cost and run charge
+(quick picks 40/35/30/25%), 20% on setup and other fixed costs, shipping
+at cost. Price build-up and margin comparison. Saves nothing to Firestore.
+
+All math is the handoff's priceQuote function, unchanged, in
+docs/assets/price-quote.js. Handoff test cases A to E checked.
+Handbook and CLAUDE.md updated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01UEeLhMhc335hBJsbEcoA9r
+---
+ CLAUDE.md                        |   1 +
+ docs/assets/core.js              |   4 +-
+ docs/assets/price-quote.js       |  60 ++++++++++
+ docs/handbook/index.html         |  12 ++
+ docs/index.html                  |   2 +-
+ docs/price-calculator/index.html | 193 +++++++++++++++++++++++++++++++
+ docs/team/index.html             |   2 +-
+ 7 files changed, 271 insertions(+), 3 deletions(-)
+ create mode 100644 docs/assets/price-quote.js
+ create mode 100644 docs/price-calculator/index.html
+
+diff --git a/CLAUDE.md b/CLAUDE.md
+index e778e5b..f565c2f 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -44,6 +44,7 @@ People are `members/{lowercase email}`: `{name, email, role: "admin"|"member", a
+ | `docs/assets/gmail.js` | Gmail sending for Clients & Seasons, entirely in the browser: Google Identity Services token client (scopes `gmail.send` + `gmail.metadata`, `login_hint` = member email) and Gmail REST (`messages.send` with threadId/In-Reply-To for follow-ups; `threads.get` metadata to detect replies = any message without the SENT label). Token kept in sessionStorage (~1 h). Available only for `@aurorapromotions.ca` members and when `GOOGLE_OAUTH_CLIENT_ID` is set in `docs/firebase-config.js` (OAuth consent screen must be **Internal**; authorized JS origins = the dashboard address + `http://localhost:8093`). Simulated in demo mode. **Hard rule from the user (2026-10-02): no email may reach a client without the approval of that client's own sales rep.** So: only the owner rep sees send controls (two-click Approve & send, second click shows the recipient); full users can only save `outreach.draft` for the rep; nothing is ever sent automatically (follow-ups too need approval). Never add auto-send, scheduled send or send-on-behalf. |
+ | `docs/acceptance/` | **Order Acceptance** (tool key `acceptance`). `index.html`: Terms & Conditions viewer (print/PDF), editor (full only) and version history. `terms/v{n}` = {version, effectiveDate, company{name,address,email,phone,website,province}, sections[{title,body}], note, createdAt/By/ByName}; rules: read with any acceptance access, create by full, **never update/delete** (immutable so acceptances can cite a version). `terms-default.js` = starting draft (Ontario; shipping, damage claims, force majeure incl. carrier/port/border strikes, customs, tariffs, supplier shutdowns; cancellations: full refund only before production; 2%/month = 26.82%/yr; not legal advice). `{company}`/`{province}` placeholders. Client acceptance: `acceptances/{28-char random token}` = snapshot {invoiceNumber, salesRep, client*, deliveryAddress, inHandsDate, orderDate, lines[{product,details,qty,unitPrice,amount}], subtotal, tax (line customerTaxPct or settings default), total, terms{version,effectiveDate,company,sections}, payment{provider stripe/square, url}, message, status draft→sent→accepted→paid / cancelled, history[], acceptedName/acceptedAt(server time)/acceptedUserAgent, paidAt}. Public page `docs/accept/index.html` (no core.js, no sign-in) reads it with `get` and the client may only flip sent→accepted with name + `request.time`. Staff cannot set "accepted" or touch accepted* fields; after acceptance only status/payment/paid/history change; accepted ones can never be deleted. Only the invoice's rep sends (Gmail two-click). Mark as paid also sets orders.invoicePaidDate. Sales By-order "Acceptance" column links here (`acceptance/?invoice=` / `?id=`). Stripe/Square are payment links pasted by the rep; automatic paid status would need a server with their secret keys. |
+ | Cross-tool links | Home "Today" cards (sales this month, my follow-ups due, my open/late tasks, current season). Sales: By-order "Acceptance" column, Customers drawer "Client page" → `clients/?client=<key>`. Clients: `?client=<key>`, client drawer lists invoices (→ `sales/?invoice=`); Seasons "Sales after outreach" (counted orders by targeted clients from outreachStart to outreachEnd+60d, before tax); outreach `invoiceNumber` on Ordered. Client key rule is duplicated in the sales and clients pages: lowercase email, else `nc--<slug name>--<slug company>`; keep them identical. |
++| `docs/price-calculator/index.html` | **Price Calculator** (tool key `pricing`, `everyone:true` in `TOOLS`: `APP.level` returns full for every active member, and the Team page hides it from the access settings). Calculator only, no Firestore reads or writes; last entries in localStorage `ap-price-calc-v1`. All math is `priceQuote` in `docs/assets/price-quote.js` (from the user's handoff, formulas unchanged): sell = net ÷ (1 − margin); unit + run charge 40% default (quick picks 40/35/30/25%), setup + other fixed 20% default, shipping at cost; final unit = unit sell + run sell + (setup sell + other fixed sell)/qty + shipping/qty; margin excludes shipping; qty 0/blank → 1, negative/blank costs → 0, margins capped at 95%. Check cases: qty 100, unit 2, run 0.5, setup 50, other 25, shipping 40 → $5.5042 / $550.42 / 36.3%. |
+ | `docs/handbook/index.html` | **Handbook** (tool key `handbook`, `readOnly:true`: access is "No access" or "Can read"; admins always): plain-language explanation of the logic, managing people, making changes, moving to aurorapromotions.ca, rebuilding from scratch, backups, costs, troubleshooting, history. **Keep it in sync whenever logic, setup or hosting changes.** |
+ | `docs/sales/index.html` | Sales Navigator (originally the claude.ai artifact; still calls `window.claude.use("db"|"downloads")`, which core.js provides). Reads `APP.level("sales")`: limited users get a `where("salesRep","==",name)` query, a locked rep field, no delete/import/settings/sample removal. |
+ | `docs/assets/example-orders.json` | 55 example lines / 34 orders (`sample: true`), for demo mode only. Made by `tools/make-examples.ps1`. |
+diff --git a/docs/assets/core.js b/docs/assets/core.js
+index 83e6999..6bc8f35 100644
+--- a/docs/assets/core.js
++++ b/docs/assets/core.js
+@@ -11,6 +11,8 @@ const TOOLS=[
+   {k:"clients",l:"Clients & Seasons",href:"clients/",desc:"Your clients, seasonal outreach (golf, holidays…) with catalog links, and follow-up reminders.",ready:true},
+   {k:"acceptance",l:"Order Acceptance",href:"acceptance/",desc:"Terms & Conditions (versioned, printable). Next: clients accept orders online with the invoice.",ready:true},
+   {k:"projects",l:"Projects",href:"projects/",desc:"Internal team projects and tasks: assign work, due dates and progress.",ready:true},
++  // everyone:true = every active team member can use it; it has no access setting on the Team & Access page
++  {k:"pricing",l:"Price Calculator",href:"price-calculator/",desc:"Price an order from net costs: 40% margin on unit and run charges, 20% on setup, shipping at cost.",ready:true,everyone:true},
+   {k:"handbook",l:"Handbook",href:"handbook/",desc:"How the dashboard works, how to change it, move it to your own website, or rebuild it.",ready:true,readOnly:true},
+ ];
+ const LEVELS={none:"No access",limited:"Limited",full:"Full"};
+@@ -31,7 +33,7 @@ if(isLocal){
+ }
+ 
+ const APP={OWNER,TOOLS,LEVELS,LEVEL_HELP,page:PAGE,member:null,isAdmin:false,demo:!!demoRole,fs:null,auth:null,esc,
+-  level(tool){if(!APP.member)return "none";if(APP.isAdmin)return "full";return (APP.member.access||{})[tool]||"none"},
++  level(tool){if(!APP.member)return "none";if(APP.isAdmin)return "full";if((TOOLS.find(t=>t.k===tool)||{}).everyone)return "full";return (APP.member.access||{})[tool]||"none"},
+   roleLabel(m){if(!m)return "";if(m.role==="admin")return "Admin";return Object.values(m.access||{}).includes("full")?"Team lead":"Member"},
+   toast(msg){const t=document.createElement("div");t.className="ap-toast";t.setAttribute("role","status");t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3000)},
+ };
+diff --git a/docs/assets/price-quote.js b/docs/assets/price-quote.js
+new file mode 100644
+index 0000000..2f4032d
+--- /dev/null
++++ b/docs/assets/price-quote.js
+@@ -0,0 +1,60 @@
++/**
++ * Promo product pricing (Aurora Promotions).
++ * All cost inputs are NET costs. Margin is applied per cost type:
++ *   sell = net / (1 - margin)     e.g. 40% -> net / 0.6, 20% -> net / 0.8
++ *   - Unit cost and run charge (per unit): unitMargin, default 40%
++ *   - Setup and other fixed costs (LTM, second setup), whole order: fixedMargin, default 20%
++ *   - Shipping, whole order: no margin, passed through at cost
++ * Final unit price = unit sell + run sell + (setup sell + other fixed sell) / qty + shipping / qty
++ *
++ * Copied from the Price Calculator handoff without changing the formulas. Loaded by
++ * price-calculator/index.html as window.AuroraPricing (and by Node's require() for testing).
++ */
++(function (root) {
++  'use strict';
++
++  const DEFAULT_UNIT_MARGIN = 0.40;
++  const DEFAULT_FIXED_MARGIN = 0.20;
++  const MARGIN_OPTIONS = [0.40, 0.35, 0.30, 0.25]; // quick picks for unit & run margin
++  const MAX_MARGIN = 0.95;
++
++  const money = v => Math.max(0, Number(v) || 0);                        // blank/negative -> 0
++  const clampMargin = (v, def) =>
++    Math.min(MAX_MARGIN, Math.max(0, v === undefined || v === null || v === "" ? def : Number(v) || 0));
++
++  function priceQuote({
++    qty, unitNet, runCharge, setup, otherFixed, shipping,
++    unitMargin = DEFAULT_UNIT_MARGIN, fixedMargin = DEFAULT_FIXED_MARGIN,
++  } = {}) {
++    const q = Math.max(1, Math.floor(Number(qty) || 0));                  // 0/blank -> 1
++    const mU = clampMargin(unitMargin, DEFAULT_UNIT_MARGIN);
++    const mF = clampMargin(fixedMargin, DEFAULT_FIXED_MARGIN);
++    const net = { unit: money(unitNet), run: money(runCharge), setup: money(setup), otherFixed: money(otherFixed), shipping: money(shipping) };
++
++    const sell = {
++      unit: net.unit / (1 - mU),
++      run: net.run / (1 - mU),
++      setup: net.setup / (1 - mF),
++      otherFixed: net.otherFixed / (1 - mF),
++      shipping: net.shipping,                                            // no margin
++    };
++
++    const priceBeforeShipping = (sell.unit + sell.run) * q + sell.setup + sell.otherFixed;
++    const costBeforeShipping = (net.unit + net.run) * q + net.setup + net.otherFixed;
++    const totalPrice = priceBeforeShipping + sell.shipping;
++    const marginAmount = priceBeforeShipping - costBeforeShipping;       // shipping excluded
++
++    return {
++      qty: q, unitMargin: mU, fixedMargin: mF, net, sell,
++      unitPriceBeforeShipping: priceBeforeShipping / q,
++      shippingPerUnit: sell.shipping / q,
++      finalUnitPrice: totalPrice / q,
++      priceBeforeShipping, costBeforeShipping, totalPrice, marginAmount,
++      overallMarginPct: priceBeforeShipping > 0 ? (marginAmount / priceBeforeShipping) * 100 : 0,
++    };
++  }
++
++  const api = { DEFAULT_UNIT_MARGIN, DEFAULT_FIXED_MARGIN, MARGIN_OPTIONS, MAX_MARGIN, priceQuote };
++  if (typeof module === 'object' && module.exports) module.exports = api;
++  else root.AuroraPricing = api;
++})(typeof window !== 'undefined' ? window : globalThis);
+diff --git a/docs/handbook/index.html b/docs/handbook/index.html
+index 689ca8a..88f666e 100644
+--- a/docs/handbook/index.html
++++ b/docs/handbook/index.html
+@@ -70,6 +70,7 @@
+ <table><thead><tr><th>Tool</th><th>What it does</th><th>Status</th></tr></thead><tbody>
+ <tr><td><b>Sales Navigator</b></td><td>Order log and sales dashboard: sales, gross and net profit by year, month, sales rep and customer.</td><td>Live</td></tr>
+ <tr><td><b>Team &amp; Access</b></td><td>Admins add people, choose how they sign in and which tools they can use.</td><td>Live</td></tr>
++<tr><td><b>Price Calculator</b></td><td>Prices an order from net costs (40% margin on unit and run charges, 20% on setup and other fixed costs, shipping at cost). Open to every team member; saves nothing.</td><td>Live</td></tr>
+ <tr><td><b>Handbook</b></td><td>This page.</td><td>Live</td></tr>
+ <tr><td><b>Projects</b></td><td>Internal team projects and tasks: assignments, due dates, progress and comments (not linked to clients).</td><td>Live</td></tr>
+ <tr><td><b>Clients &amp; Seasons</b></td><td>Every client contact (built from orders), seasonal outreach with your website catalog links, emails opened in the rep's company Gmail/Outlook, follow-up reminders after 4 days without a reply.</td><td>Live</td></tr>
+@@ -168,6 +169,16 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
+ </tbody></table>
+ <p>Behind the scenes each project and task stores its <code>team</code> (email addresses), and the security rules only let a Limited person read records whose team includes them.</p>
+ 
++<h3 id="pricing">Price Calculator</h3>
++<p>A calculator only: it reads and saves nothing in the database (each browser remembers its own last entries). Every active team member can use it; it doesn't appear on the Team &amp; Access page because there is nothing to restrict. All inputs are <b>net costs</b>, and each cost type gets its own margin with <i>sell price = net cost ÷ (1 − margin)</i>:</p>
++<ul>
++  <li><b>Unit cost and run charge</b> (per unit): 40% by default (÷ 0.6); quick picks 40%, 35%, 30%, 25%.</li>
++  <li><b>Setup and other fixed costs</b> (LTM, second setup; whole order): 20% by default (÷ 0.8).</li>
++  <li><b>Shipping</b> (whole order): no margin, passed through at cost, and never counted in the margin.</li>
++  <li><b>Final unit price</b> = unit sell + run sell + (setup sell + other fixed sell) ÷ quantity + shipping ÷ quantity. A blank or 0 quantity counts as 1; blank or negative costs count as 0; margins are capped at 95%.</li>
++</ul>
++<p>The formula lives in one file, <code>docs/assets/price-quote.js</code>; the page only displays it.</p>
++
+ <h2 id="clients">7. Clients &amp; Seasons</h2>
+ <p>For now the dashboard focuses on <b>existing clients</b>: every 1.5–2 months there is a new season (golf, holidays, back to school…), and each rep reaches out to their clients with the season's catalog link from the Aurora website, then follows up.</p>
+ <h3>Clients</h3>
+@@ -328,6 +339,7 @@ Net profit       = Gross profit − Rep commission ($) − Platform fee − Cust
+   <li><b>2 Oct 2026:</b> Client acceptance: private accept page with order summary + terms, Stripe or Square payment links, rep-approved sending, Mark as paid.</li>
+   <li><b>2 Oct 2026:</b> Projects changed to internal team work only (no client or invoice links), as requested.</li>
+   <li><b>5 Oct 2026:</b> Projects upgraded with the Aurora team tracker features: Overview dashboard, My tasks with progress sliders and a Done button, Blocked status, Team view with workload, project cards. Same data and security rules as before. Aurora Promotions branding: AP logo in the top bar, sign-in and browser tab; white background with the logo's lavender as the accent colour.</li>
++  <li><b>2 Dec 2026:</b> Price Calculator added for every team member: net costs in, selling price out (40% unit and run margin, 20% fixed-cost margin, shipping at cost), with a price build-up and a margin comparison.</li>
+ </ul>
+ </article>
+ </div>
+diff --git a/docs/index.html b/docs/index.html
+index 2ea6014..15a9289 100644
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -34,7 +34,7 @@ APP.ready.then(()=>{
+   document.getElementById("hello").textContent="Hello, "+(m.name||m.email).split(/[\s(]/)[0];
+   const tiles=APP.TOOLS.filter(t=>APP.isAdmin||APP.level(t.k)!=="none").map(t=>{
+     const lv=APP.level(t.k);
+-    const badge=t.ready?`<span class="ap-pill ${lv}">${t.readOnly?"Read":lv==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
++    const badge=t.ready?`<span class="ap-pill ${lv}">${t.everyone?"Everyone":t.readOnly?"Read":lv==="full"?"Full access":"Limited access"}</span>`:`<span class="ap-pill">Coming soon</span>`;
+     return t.ready?`<a class="ap-tile" href="${t.href}"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</a>`
+                   :`<div class="ap-tile soon"><h2>${esc(t.l)}</h2><p>${esc(t.desc)}</p>${badge}</div>`;
+   });
+diff --git a/docs/price-calculator/index.html b/docs/price-calculator/index.html
+new file mode 100644
+index 0000000..10badfe
+--- /dev/null
++++ b/docs/price-calculator/index.html
+@@ -0,0 +1,193 @@
++<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
++<title>Price Calculator · Aurora Promotions Dashboard</title>
++<link rel="preconnect" href="https://fonts.googleapis.com">
++<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
++<link rel="stylesheet" href="../assets/core.css">
++<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
++<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
++<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
++<script src="../firebase-config.js"></script>
++<script>window.PAGE={tool:"pricing",base:"../"}</script>
++<script src="../assets/core.js"></script>
++<script src="../assets/price-quote.js"></script>
++<style>
++/* Layout: net-cost inputs on the left, priced results on the right; stacks on phones.
++   A calculator only: nothing is read from or written to the database. All math is AuroraPricing.priceQuote. */
++.grid{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:18px;align-items:start;margin-top:16px}
++@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
++.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
++.card h2{font-family:var(--f-display);font-size:16px;margin:0 0 12px}
++form.card{display:flex;flex-direction:column;gap:18px}
++fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
++legend{width:100%;padding:0;margin-bottom:8px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
++legend b{float:right;color:var(--accent);letter-spacing:.04em}
++.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
++.row label{flex:1;min-width:0;font-weight:500}
++.row label small{display:block;color:var(--muted);font-size:12px;font-weight:400}
++.in{position:relative;width:136px;flex:none}
++.in.sm{width:96px}
++.in input{width:100%;background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px 7px 24px;text-align:right;font-variant-numeric:tabular-nums}
++.in input.plain{padding-left:10px}
++.in input.pct{padding-left:10px;padding-right:26px}
++.in span{position:absolute;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
++.in .pre{left:10px}.in .post{right:10px}
++.chips{display:flex;gap:4px;background:var(--surface-2);padding:3px;border-radius:9px;align-self:flex-start;flex-wrap:wrap}
++.chips button{border:0;background:transparent;padding:5px 12px;border-radius:7px;cursor:pointer;font-weight:600;color:var(--ink-2)}
++.chips button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
++.warn{margin:0;color:var(--warn);font-size:13px;font-weight:600}
++.btns{display:flex;gap:8px;flex-wrap:wrap}
++.results{display:flex;flex-direction:column;gap:18px;min-width:0}
++.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
++@media (max-width:680px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
++.kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
++.kpi .k{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
++.kpi .v{font-family:var(--f-display);font-size:24px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
++.kpi .s{font-size:12px;color:var(--ink-2)}
++.kpi.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
++.kpi.main .k,.kpi.main .s{color:var(--accent-ink);opacity:.88}
++.good{color:var(--good-ink)}
++.scroll{overflow-x:auto}
++table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
++th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
++th:first-child,td:first-child{text-align:left}
++thead th{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
++tr.strong td{font-weight:700}
++tr.top td{border-top:2px solid var(--line-strong)}
++.sel{background:var(--accent-soft)}
++.tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--accent-soft);color:var(--ink)}
++.tag.none{background:transparent;border:1px solid var(--line-strong);color:var(--muted)}
++.formula{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:4px;color:var(--muted);font-size:13px}
++.formula code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;color:var(--ink);white-space:normal}
++</style>
++</head><body>
++<main class="ap-wrap" id="page" hidden>
++  <h1 class="ap-h1">Price Calculator</h1>
++  <p class="ap-muted" style="margin:0;max-width:70ch">Enter net costs. Unit cost and run charges get 40% margin, setup and other fixed costs get 20%, and shipping is passed through with no margin.</p>
++  <div class="grid">
++    <form class="card" id="form" autocomplete="off">
++      <h2 style="margin:0">Net costs</h2>
++      <fieldset>
++        <legend>Quantity</legend>
++        <div class="row"><label for="qty">Quantity ordered</label>
++          <div class="in"><input id="qty" class="plain" type="number" inputmode="numeric" min="1" step="1"></div></div>
++      </fieldset>
++      <fieldset>
++        <legend>Per-unit costs <b id="lgUnit">40% margin</b></legend>
++        <div class="row"><label for="unitNet">Net unit cost</label>
++          <div class="in"><span class="pre">$</span><input id="unitNet" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
++        <div class="row"><label for="runCharge">Net run charge / unit</label>
++          <div class="in"><span class="pre">$</span><input id="runCharge" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
++        <div class="row"><label for="mUnit">Margin on unit &amp; run<small>Default 40% (÷ 0.6)</small></label>
++          <div class="in sm"><input id="mUnit" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
++        <div class="chips" id="chips" role="group" aria-label="Unit and run margin"></div>
++      </fieldset>
++      <fieldset>
++        <legend>Fixed costs, whole order <b id="lgFixed">20% margin</b></legend>
++        <div class="row"><label for="setup">Net setup cost</label>
++          <div class="in"><span class="pre">$</span><input id="setup" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
++        <div class="row"><label for="otherFixed">Other fixed costs<small>LTM, second setup, etc.</small></label>
++          <div class="in"><span class="pre">$</span><input id="otherFixed" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
++        <div class="row"><label for="mFixed">Margin on fixed costs<small>Default 20% (÷ 0.8)</small></label>
++          <div class="in sm"><input id="mFixed" class="pct" type="number" inputmode="decimal" min="0" max="95" step="1"><span class="post">%</span></div></div>
++      </fieldset>
++      <fieldset>
++        <legend>Shipping, whole order <b>No margin</b></legend>
++        <div class="row"><label for="shipping">Shipping cost</label>
++          <div class="in"><span class="pre">$</span><input id="shipping" type="number" inputmode="decimal" min="0" step="0.01"></div></div>
++      </fieldset>
++      <p class="warn" id="warn" hidden>Margins are capped at 95%.</p>
++      <div class="btns">
++        <button class="ap-btn ap-small" type="button" id="example">Load example</button>
++        <button class="ap-btn ap-small" type="button" id="defaults">Reset margins</button>
++        <button class="ap-btn ap-small" type="button" id="clear">Clear all</button>
++      </div>
++    </form>
++    <div class="results">
++      <div class="kpis">
++        <div class="kpi main"><div class="k">Final unit price</div><div class="v" id="kUnit">$0.00</div><div class="s">incl. setup &amp; shipping</div></div>
++        <div class="kpi"><div class="k">Total price</div><div class="v" id="kTotal">$0.00</div><div class="s" id="kQty">0 units</div></div>
++        <div class="kpi"><div class="k">Overall margin</div><div class="v" id="kMargin">0%</div><div class="s">shipping excluded</div></div>
++        <div class="kpi"><div class="k">Margin amount</div><div class="v good" id="kMarginAmt">$0.00</div><div class="s">profit on order</div></div>
++      </div>
++      <section class="card">
++        <h2>Price build-up</h2>
++        <div class="scroll"><table>
++          <thead><tr><th>Item</th><th>Net cost</th><th>Margin</th><th>Sell price</th><th>Sell / unit</th><th>Order total</th></tr></thead>
++          <tbody id="build"></tbody>
++        </table></div>
++        <ul class="formula">
++          <li><code>Sell price = net cost ÷ (1 − margin)</code> 40% → ÷ 0.6, 20% → ÷ 0.8</li>
++          <li><code>Final unit price = unit sell + run sell + (setup sell + other fixed sell) ÷ qty + shipping ÷ qty</code></li>
++        </ul>
++      </section>
++      <section class="card">
++        <h2>Compare unit &amp; run margins</h2>
++        <p class="ap-note" id="cmpHint" style="margin:0 0 10px"></p>
++        <div class="scroll"><table>
++          <thead><tr id="head"></tr></thead>
++          <tbody id="cmp"></tbody>
++        </table></div>
++      </section>
++    </div>
++  </div>
++</main>
++<script>
++APP.ready.then(()=>{
++"use strict";
++const {priceQuote,MARGIN_OPTIONS,DEFAULT_UNIT_MARGIN}=window.AuroraPricing;
++const IDS=["qty","unitNet","runCharge","mUnit","setup","otherFixed","mFixed","shipping"];
++const EXAMPLE={qty:100,unitNet:2,runCharge:0.5,mUnit:40,setup:50,otherFixed:25,mFixed:20,shipping:40};
++const KEY="ap-price-calc-v1";
++const $=id=>document.getElementById(id);
++const fmt=(n,max)=>(isFinite(n)?n:0).toLocaleString("en-US",{style:"currency",currency:"USD",minimumFractionDigits:2,maximumFractionDigits:max});
++const money=n=>fmt(n,2),unit=n=>fmt(n,4);
++const pctTxt=n=>(isFinite(n)?Math.round(n*10)/10:0)+"%";
++// a margin box holds a percent; blank means "use the default" (priceQuote applies defaults and the 95% cap)
++const marginOf=id=>{const raw=$(id).value.trim();return raw===""?undefined:(parseFloat(raw)||0)/100};
++const quote=unitMargin=>priceQuote({qty:$("qty").value,unitNet:$("unitNet").value,runCharge:$("runCharge").value,setup:$("setup").value,
++  otherFixed:$("otherFixed").value,shipping:$("shipping").value,unitMargin:unitMargin===undefined?marginOf("mUnit"):unitMargin,fixedMargin:marginOf("mFixed")});
++
++function render(){
++  const r=quote(),q=r.qty;
++  $("warn").hidden=!(parseFloat($("mUnit").value)>95||parseFloat($("mFixed").value)>95);
++  $("kUnit").textContent=unit(r.finalUnitPrice);
++  $("kTotal").textContent=money(r.totalPrice);
++  $("kQty").textContent=q.toLocaleString("en-US")+(q===1?" unit":" units");
++  $("kMargin").textContent=pctTxt(r.overallMarginPct);
++  $("kMarginAmt").textContent=money(r.marginAmount);
++  $("lgUnit").textContent=pctTxt(r.unitMargin*100)+" margin";
++  $("lgFixed").textContent=pctTxt(r.fixedMargin*100)+" margin";
++  $("chips").innerHTML=MARGIN_OPTIONS.map(o=>`<button type="button" data-m="${o*100}" aria-pressed="${Math.abs(r.unitMargin-o)<1e-9}">${o*100}%</button>`).join("");
++  const tag=m=>m===null?'<span class="tag none">none</span>':`<span class="tag">${pctTxt(m*100)}</span>`;
++  const line=(label,netTxt,m,sellTxt,perUnit,total,cls)=>`<tr class="${cls||""}"><td>${label}</td><td>${netTxt}</td><td>${m===undefined?"":tag(m)}</td><td>${sellTxt}</td><td>${unit(perUnit)}</td><td>${money(total)}</td></tr>`;
++  $("build").innerHTML=
++    line("Unit cost",unit(r.net.unit)+" /unit",r.unitMargin,unit(r.sell.unit)+" /unit",r.sell.unit,r.sell.unit*q)+
++    line("Run charge",unit(r.net.run)+" /unit",r.unitMargin,unit(r.sell.run)+" /unit",r.sell.run,r.sell.run*q)+
++    line("Setup",money(r.net.setup),r.fixedMargin,money(r.sell.setup),r.sell.setup/q,r.sell.setup)+
++    line("Other fixed",money(r.net.otherFixed),r.fixedMargin,money(r.sell.otherFixed),r.sell.otherFixed/q,r.sell.otherFixed)+
++    line("Subtotal (before shipping)",money(r.costBeforeShipping),undefined,"",r.unitPriceBeforeShipping,r.priceBeforeShipping,"strong top")+
++    line("Shipping",money(r.net.shipping),null,money(r.sell.shipping),r.shippingPerUnit,r.sell.shipping)+
++    line("Total",money(r.costBeforeShipping+r.net.shipping),undefined,"",r.finalUnitPrice,r.totalPrice,"strong top");
++  $("cmpHint").textContent=`Fixed costs stay at ${pctTxt(r.fixedMargin*100)} margin in every column. Shipping has no margin.`;
++  const cols=MARGIN_OPTIONS.map(o=>[o,quote(o)]);
++  const sel=o=>Math.abs(r.unitMargin-o)<1e-9?' class="sel"':"";
++  $("head").innerHTML="<th>Unit &amp; run margin</th>"+cols.map(([o])=>`<th${sel(o)}>${o*100}%${o===DEFAULT_UNIT_MARGIN?" · standard":""}</th>`).join("");
++  const rows=[["Unit sell price",c=>unit(c.sell.unit)],["Run charge sell price",c=>unit(c.sell.run)],["Unit price before shipping",c=>unit(c.unitPriceBeforeShipping)],
++    ["Final unit price",c=>unit(c.finalUnitPrice),"strong top"],["Total price",c=>money(c.totalPrice),"strong"],["Margin amount",c=>money(c.marginAmount),"top"],["Overall margin",c=>pctTxt(c.overallMarginPct)]];
++  $("cmp").innerHTML=rows.map(([label,f,c])=>`<tr class="${c||""}"><td>${label}</td>${cols.map(([o,col])=>`<td${sel(o)}>${f(col)}</td>`).join("")}</tr>`).join("");
++  try{localStorage.setItem(KEY,JSON.stringify(Object.fromEntries(IDS.map(id=>[id,$(id).value]))))}catch(e){}
++}
++const fill=d=>IDS.forEach(id=>{$(id).value=d[id]??""});
++let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){}
++fill(saved&&typeof saved==="object"?saved:EXAMPLE);
++IDS.forEach(id=>$(id).addEventListener("input",render));
++$("form").addEventListener("submit",e=>e.preventDefault());
++$("chips").addEventListener("click",e=>{const b=e.target.closest("button");if(b){$("mUnit").value=b.dataset.m;render()}});
++$("example").onclick=()=>{fill(EXAMPLE);render()};
++$("defaults").onclick=()=>{$("mUnit").value=40;$("mFixed").value=20;render()};
++$("clear").onclick=()=>{fill({mUnit:40,mFixed:20});render();$("qty").focus()};
++$("page").hidden=false;render();
++});
++</script>
++</body></html>
+diff --git a/docs/team/index.html b/docs/team/index.html
+index a840248..c3448ab 100644
+--- a/docs/team/index.html
++++ b/docs/team/index.html
+@@ -58,7 +58,7 @@ legend{font-weight:700;font-size:13px;padding:0 6px}
+ APP.ready.then(()=>{
+ "use strict";
+ const esc=APP.esc,db=APP.fs,$=s=>document.querySelector(s);
+-const TOOLS=APP.TOOLS,me=APP.member.email;
++const TOOLS=APP.TOOLS.filter(t=>!t.everyone),me=APP.member.email; // tools open to everyone need no access setting
+ let PEOPLE=[];
+ 
+ function levelPill(m,k){
+-- 
+2.43.0
+
